@@ -1,5 +1,7 @@
 // Money Plus v.4 - Enhanced Slip Studio
 // Shows BOTH Paid & Unpaid sessions so parents see full attendance dates, while totaling ONLY Unpaid amount!
+// iPadOS / iOS WebKit Safe: Uses explicit left-aligned positioning with DOM-verified text measurement
+// to bypass Safari Canvas2D textAlign='right'/'center' bug with Thai script (U+0E00-U+0E7F, including ฿).
 
 window.SlipService = {
   currentStudentName: null,
@@ -8,6 +10,57 @@ window.SlipService = {
   currentBlob: null,
   currentFile: null,
   currentDataUrl: null,
+  _measureSpan: null,
+
+  measureTextExact: function(ctx, text, fontStr) {
+    ctx.font = fontStr;
+    const m = ctx.measureText(text);
+    const canvasW = (m && typeof m.width === 'number' && isFinite(m.width)) ? m.width : 0;
+
+    // Cross-check with hidden DOM span (immune to iPadOS/iOS Safari Canvas Thai ComplexText width/align bug)
+    let domW = 0;
+    try {
+      if (!this._measureSpan && document.body) {
+        const sp = document.createElement('span');
+        sp.style.cssText = 'position:fixed;top:-9999px;left:-9999px;visibility:hidden;pointer-events:none;white-space:pre;padding:0;margin:0;border:0;line-height:normal;letter-spacing:normal;';
+        document.body.appendChild(sp);
+        this._measureSpan = sp;
+      }
+      if (this._measureSpan) {
+        this._measureSpan.style.font = fontStr;
+        this._measureSpan.textContent = text;
+        domW = this._measureSpan.getBoundingClientRect().width || 0;
+      }
+    } catch (e) {
+      domW = 0;
+    }
+
+    // Prefer DOM measurement when available (always accurate for Thai + Emoji on iPadOS), fallback to Canvas
+    if (domW > 0) {
+      return Math.max(domW, canvasW);
+    }
+    return canvasW;
+  },
+
+  drawLeft: function(ctx, text, fontStr, x, y) {
+    ctx.font = fontStr;
+    ctx.textAlign = 'left';
+    ctx.fillText(text, x, y);
+  },
+
+  drawRight: function(ctx, text, fontStr, rightX, y) {
+    ctx.font = fontStr;
+    ctx.textAlign = 'left';
+    const w = this.measureTextExact(ctx, text, fontStr);
+    ctx.fillText(text, Math.round((rightX - w) * 10) / 10, y);
+  },
+
+  drawCenter: function(ctx, text, fontStr, centerX, y) {
+    ctx.font = fontStr;
+    ctx.textAlign = 'left';
+    const w = this.measureTextExact(ctx, text, fontStr);
+    ctx.fillText(text, Math.round((centerX - (w / 2)) * 10) / 10, y);
+  },
 
   getSlipTransactions: function(studentName, allTransactions, mode) {
     const stuTxs = (allTransactions || [])
@@ -23,14 +76,12 @@ window.SlipService = {
 
     if (mode === 'recent-12') {
       const recent = stuTxs.slice(-12);
-      // Ensure all unpaid transactions are included even if older than last 12
       const recentIds = new Set(recent.map(t => t.id));
       const missingUnpaid = unpaidTxs.filter(t => !recentIds.has(t.id));
       return [...missingUnpaid, ...recent].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     }
 
     // Default: 'active-months' -> All transactions (Paid + Unpaid) in any YYYY-MM that has an unpaid transaction
-    // If all unpaid are in one month, also include that full month's paid classes; if none unpaid, show latest month
     const unpaidMonths = new Set(unpaidTxs.map(t => (t.date || '').slice(0, 7)).filter(Boolean));
     if (unpaidMonths.size === 0 && stuTxs.length > 0) {
       const latestMonth = (stuTxs[stuTxs.length - 1].date || '').slice(0, 7);
@@ -64,9 +115,10 @@ window.SlipService = {
     const unpaidSum = unpaidTxs.reduce((s, c) => s + (Number(c.amount) || 0), 0);
 
     const scale = 2; // Retina 2x
-    const width = 390;
-    const paddingX = 14;
-    const innerWidth = width - (paddingX * 2); // 362
+    const width = 400;
+    const paddingX = 16;
+    const innerWidth = width - (paddingX * 2); // 368
+    const rightEdge = width - paddingX;        // 384
     const rowHeight = 28;
     const tableHeight = 30 + (displayTxs.length * rowHeight);
     const bankBoxHeight = (showBankInfo && (paymentSettings.accountNumber || paymentSettings.promptPay)) ? 58 : 0;
@@ -76,7 +128,9 @@ window.SlipService = {
     canvas.height = height * scale;
 
     const ctx = canvas.getContext('2d');
-    ctx.scale(scale, scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
 
     function roundRect(x, y, w, h, radius, fill, stroke, strokeColor = '#e2e8f0', fillColor = '#ffffff') {
       ctx.beginPath();
@@ -126,28 +180,22 @@ window.SlipService = {
     // Logo Badge
     roundRect(16, 16, 38, 38, 10, true, false, null, '#ffffff');
     ctx.fillStyle = '#059669';
-    ctx.font = 'bold 17px "Prompt", sans-serif';
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('M+', 35, 35);
+    this.drawCenter(ctx, 'M+', '700 17px "Prompt", sans-serif', 35, 36);
+    ctx.textBaseline = 'alphabetic';
 
     // Header Text
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#a7f3d0';
-    ctx.font = '600 10px "Prompt", sans-serif';
-    ctx.fillText('MONEY PLUS ACADEMY · สรุปประวัติการเรียน', 64, 28);
+    this.drawLeft(ctx, 'MONEY PLUS ACADEMY · สรุปประวัติการเรียน', '600 10px "Prompt", sans-serif', 64, 28);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 16px "Prompt", sans-serif';
-    ctx.fillText('ใบแจ้งยอดและประวัติวันที่มาเรียน', 64, 49);
+    this.drawLeft(ctx, 'ใบแจ้งยอดและประวัติวันที่มาเรียน', '700 16px "Prompt", sans-serif', 64, 49);
 
     const now = new Date();
     const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
     const dateStr = `ข้อมูล ณ วันที่: ${now.getDate()} ${thaiMonths[now.getMonth()]} ${now.getFullYear() + 543}`;
     ctx.fillStyle = '#d1fae5';
-    ctx.font = '400 10px "Prompt", sans-serif';
-    ctx.fillText(dateStr, 64, 67);
+    this.drawLeft(ctx, dateStr, '400 10px "Prompt", sans-serif', 64, 67);
 
     let curY = 104;
 
@@ -155,46 +203,43 @@ window.SlipService = {
     roundRect(paddingX, curY, innerWidth, 70, 10, true, true, '#e2e8f0', '#f8fafc');
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 15px "Prompt", sans-serif';
-    ctx.fillText(`นักเรียน: ${student.name}`, paddingX + 12, curY + 25);
+    this.drawLeft(ctx, `นักเรียน: ${student.name}`, '700 15px "Prompt", sans-serif', paddingX + 12, curY + 25);
 
-    // Grade Tag
-    const gradeTagW = 68;
-    const gradeTagX = width - paddingX - 10 - gradeTagW;
+    // Grade Tag (Centered using exact measurement)
+    const gradeTagW = 72;
+    const gradeTagX = rightEdge - 10 - gradeTagW;
     roundRect(gradeTagX, curY + 9, gradeTagW, 21, 6, true, true, '#bbf7d0', '#f0fdf4');
     ctx.fillStyle = '#166534';
-    ctx.font = 'bold 10.5px "Prompt", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`ชั้น: ${student.grade || '-'}`, gradeTagX + (gradeTagW / 2), curY + 23);
+    this.drawCenter(ctx, `ชั้น: ${student.grade || '-'}`, '700 10.5px "Prompt", sans-serif', gradeTagX + (gradeTagW / 2), curY + 23);
 
-    // Attendance breakdown badges row
-    ctx.textAlign = 'left';
+    // Attendance breakdown row
     ctx.fillStyle = '#475569';
-    ctx.font = '500 11px "Prompt", sans-serif';
-    ctx.fillText(`รวมในตาราง: ${displayTxs.length} คาบ`, paddingX + 12, curY + 51);
+    this.drawLeft(ctx, `รวม: ${displayTxs.length} คาบ`, '500 11px "Prompt", sans-serif', paddingX + 12, curY + 51);
 
     ctx.fillStyle = '#15803d';
-    ctx.font = 'bold 11px "Prompt", sans-serif';
-    ctx.fillText(`✓ จ่ายแล้ว: ${paidTxs.length} คาบ`, paddingX + 125, curY + 51);
+    this.drawCenter(ctx, `✓ จ่ายแล้ว: ${paidTxs.length} คาบ`, '700 11px "Prompt", sans-serif', width / 2, curY + 51);
 
     ctx.fillStyle = '#b45309';
-    ctx.font = 'bold 11px "Prompt", sans-serif';
-    ctx.fillText(`⏳ ค้างชำระ: ${unpaidTxs.length} คาบ`, paddingX + 238, curY + 51);
+    this.drawRight(ctx, `⏳ ค้างชำระ: ${unpaidTxs.length} คาบ`, '700 11px "Prompt", sans-serif', rightEdge - 12, curY + 51);
 
     curY += 80;
 
     // 4. Table Header
+    const colNumX = paddingX + 8;
+    const colDateX = paddingX + 28;
+    const colGrpX = paddingX + 106;
+    const pillX = paddingX + 196;
+    const pillW = 72;
+    const pillCenterX = pillX + (pillW / 2);
+    const colAmtRightX = rightEdge - 12;
+
     roundRect(paddingX, curY, innerWidth, 26, 6, true, false, null, '#f1f5f9');
     ctx.fillStyle = '#475569';
-    ctx.font = 'bold 10.5px "Prompt", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('#', paddingX + 8, curY + 17);
-    ctx.fillText('วันที่เรียน', paddingX + 28, curY + 17);
-    ctx.fillText('รอบ/กลุ่ม', paddingX + 114, curY + 17);
-    ctx.fillText('สถานะ', paddingX + 210, curY + 17);
-    ctx.textAlign = 'right';
-    ctx.fillText('ค่าเรียน', width - paddingX - 10, curY + 17);
-    ctx.textAlign = 'left';
+    this.drawLeft(ctx, '#', '700 10.5px "Prompt", sans-serif', colNumX, curY + 17);
+    this.drawLeft(ctx, 'วันที่เรียน', '700 10.5px "Prompt", sans-serif', colDateX, curY + 17);
+    this.drawLeft(ctx, 'รอบ/กลุ่ม', '700 10.5px "Prompt", sans-serif', colGrpX, curY + 17);
+    this.drawCenter(ctx, 'สถานะ', '700 10.5px "Prompt", sans-serif', pillCenterX, curY + 17);
+    this.drawRight(ctx, 'ค่าเรียน', '700 10.5px "Prompt", sans-serif', colAmtRightX, curY + 17);
 
     curY += 28;
 
@@ -204,7 +249,6 @@ window.SlipService = {
       const isEven = idx % 2 === 0;
 
       if (!isPaid) {
-        // Highlight unpaid rows subtly so they stand out
         roundRect(paddingX, curY, innerWidth, rowHeight - 2, 4, true, false, null, '#fffbeb');
       } else if (isEven) {
         roundRect(paddingX, curY, innerWidth, rowHeight - 2, 4, true, false, null, '#fafafa');
@@ -212,41 +256,32 @@ window.SlipService = {
 
       // #
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '10px "Prompt", sans-serif';
-      ctx.fillText(String(idx + 1), paddingX + 8, curY + 17);
+      this.drawLeft(ctx, String(idx + 1), '400 10px "Prompt", sans-serif', colNumX, curY + 17);
 
       // Date
       ctx.fillStyle = isPaid ? '#475569' : '#0f172a';
-      ctx.font = isPaid ? '400 10.5px "Prompt", sans-serif' : '600 10.5px "Prompt", sans-serif';
-      ctx.fillText(tx.date || '-', paddingX + 28, curY + 17);
+      this.drawLeft(ctx, tx.date || '-', isPaid ? '400 10.5px "Prompt", sans-serif' : '600 10.5px "Prompt", sans-serif', colDateX, curY + 17);
 
       // Group
       ctx.fillStyle = '#64748b';
-      ctx.font = '400 10.5px "Prompt", sans-serif';
-      const grpText = (tx.group || '-').length > 12 ? (tx.group || '-').slice(0, 12) + '…' : (tx.group || '-');
-      ctx.fillText(grpText, paddingX + 114, curY + 17);
+      const grpText = (tx.group || '-').length > 11 ? (tx.group || '-').slice(0, 11) + '…' : (tx.group || '-');
+      this.drawLeft(ctx, grpText, '400 10.5px "Prompt", sans-serif', colGrpX, curY + 17);
 
-      // Status Pill
+      // Status Pill (Centered using exact measurement)
       if (isPaid) {
-        roundRect(paddingX + 206, curY + 4, 64, 18, 5, true, true, '#bbf7d0', '#f0fdf4');
+        roundRect(pillX, curY + 4, pillW, 18, 5, true, true, '#bbf7d0', '#f0fdf4');
         ctx.fillStyle = '#15803d';
-        ctx.font = 'bold 9.5px "Prompt", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('✓ จ่ายแล้ว', paddingX + 238, curY + 16);
+        this.drawCenter(ctx, '✓ จ่ายแล้ว', '700 9.5px "Prompt", sans-serif', pillCenterX, curY + 16);
       } else {
-        roundRect(paddingX + 206, curY + 4, 64, 18, 5, true, true, '#fde68a', '#fef3c7');
+        roundRect(pillX, curY + 4, pillW, 18, 5, true, true, '#fde68a', '#fef3c7');
         ctx.fillStyle = '#b45309';
-        ctx.font = 'bold 9.5px "Prompt", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('⏳ ค้างจ่าย', paddingX + 238, curY + 16);
+        this.drawCenter(ctx, '⏳ ค้างจ่าย', '700 9.5px "Prompt", sans-serif', pillCenterX, curY + 16);
       }
 
-      // Amount
-      ctx.textAlign = 'right';
+      // Amount (Right-aligned using exact measurement)
       ctx.fillStyle = isPaid ? '#64748b' : '#b45309';
-      ctx.font = isPaid ? '500 11px "Prompt", sans-serif' : 'bold 11.5px "Prompt", sans-serif';
-      ctx.fillText(`฿${(Number(tx.amount) || 0).toLocaleString()}`, width - paddingX - 10, curY + 17);
-      ctx.textAlign = 'left';
+      const amtFont = isPaid ? '500 11px "Prompt", sans-serif' : '700 11.5px "Prompt", sans-serif';
+      this.drawRight(ctx, `฿${(Number(tx.amount) || 0).toLocaleString()}`, amtFont, colAmtRightX, curY + 17);
 
       curY += rowHeight;
     });
@@ -256,32 +291,26 @@ window.SlipService = {
     // 6. Summary Box (Highlights ONLY Unpaid Total, while noting Paid sessions)
     roundRect(paddingX, curY, innerWidth, 68, 12, true, true, '#a7f3d0', '#ecfdf5');
 
-    // Top small line inside summary box: breakdown of paid vs unpaid
     ctx.fillStyle = '#047857';
-    ctx.font = '500 10px "Prompt", sans-serif';
-    ctx.fillText(
+    this.drawLeft(
+      ctx,
       `สรุป: เรียน ${displayTxs.length} คาบ · ชำระแล้ว ${paidTxs.length} คาบ (฿${paidSum.toLocaleString()}) · ค้างชำระ ${unpaidTxs.length} คาบ`,
-      paddingX + 14,
+      '500 10px "Prompt", sans-serif',
+      paddingX + 12,
       curY + 20
     );
 
-    // Divider line
     ctx.strokeStyle = '#a7f3d0';
     ctx.beginPath();
     ctx.moveTo(paddingX + 12, curY + 28);
-    ctx.lineTo(width - paddingX - 12, curY + 28);
+    ctx.lineTo(rightEdge - 12, curY + 28);
     ctx.stroke();
 
-    // Main Unpaid Total Due
     ctx.fillStyle = '#064e3b';
-    ctx.font = 'bold 13px "Prompt", sans-serif';
-    ctx.fillText('ยอดค้างชำระที่ต้องโอนทั้งสิ้น', paddingX + 14, curY + 52);
+    this.drawLeft(ctx, 'ยอดค้างชำระที่ต้องโอนทั้งสิ้น', '700 13px "Prompt", sans-serif', paddingX + 14, curY + 52);
 
-    ctx.textAlign = 'right';
     ctx.fillStyle = '#047857';
-    ctx.font = '900 19px "Prompt", sans-serif';
-    ctx.fillText(`฿${unpaidSum.toLocaleString()}`, width - paddingX - 14, curY + 54);
-    ctx.textAlign = 'left';
+    this.drawRight(ctx, `฿${unpaidSum.toLocaleString()}`, '800 19px "Prompt", sans-serif', rightEdge - 14, curY + 54);
 
     curY += 76;
 
@@ -289,24 +318,19 @@ window.SlipService = {
     if (bankBoxHeight > 0) {
       roundRect(paddingX, curY, innerWidth, 50, 10, true, true, '#e2e8f0', '#f8fafc');
       ctx.fillStyle = '#334155';
-      ctx.font = 'bold 10.5px "Prompt", sans-serif';
-      ctx.fillText(`🏦 ${paymentSettings.bankName || 'บัญชีรับโอน'}: ${paymentSettings.accountNumber || '-'}`, paddingX + 12, curY + 20);
+      this.drawLeft(ctx, `🏦 ${paymentSettings.bankName || 'บัญชีรับโอน'}: ${paymentSettings.accountNumber || '-'}`, '700 10.5px "Prompt", sans-serif', paddingX + 12, curY + 20);
       ctx.fillStyle = '#64748b';
-      ctx.font = '400 10px "Prompt", sans-serif';
       const subBank = `ชื่อบัญชี: ${paymentSettings.accountName || '-'}` + (paymentSettings.promptPay ? ` · พร้อมเพย์: ${paymentSettings.promptPay}` : '');
-      ctx.fillText(subBank, paddingX + 12, curY + 38);
+      this.drawLeft(ctx, subBank, '400 10px "Prompt", sans-serif', paddingX + 12, curY + 38);
       curY += 58;
     }
 
-    // 8. Footer Notice
-    ctx.textAlign = 'center';
+    // 8. Footer Notice (Centered using exact measurement)
     ctx.fillStyle = '#64748b';
-    ctx.font = '400 10.5px "Prompt", sans-serif';
-    ctx.fillText('ขอบพระคุณผู้ปกครองครับ/ค่ะ 🙏', width / 2, curY + 14);
+    this.drawCenter(ctx, 'ขอบพระคุณผู้ปกครองครับ/ค่ะ 🙏', '400 10.5px "Prompt", sans-serif', width / 2, curY + 14);
 
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '400 9px "Prompt", sans-serif';
-    ctx.fillText('Money Plus v.4 · Smart Attendance & Billing', width / 2, curY + 28);
+    this.drawCenter(ctx, 'Money Plus v.4 · Smart Attendance & Billing', '400 9px "Prompt", sans-serif', width / 2, curY + 28);
 
     // Pre-cache DataURL, Blob & File for instant iPad Web Share
     const dataUrl = canvas.toDataURL('image/png');

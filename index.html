@@ -537,7 +537,7 @@
       <!-- Responsive Slip Preview Image -->
       <div class="surface-elevated rounded-2xl p-2 flex flex-col items-center justify-center overflow-hidden">
         <div class="max-h-[50vh] overflow-y-auto w-full flex justify-center rounded-xl bg-white p-1.5">
-          <img id="slip-preview-img" class="w-auto max-w-full h-auto rounded-lg block select-none" style="max-height: 48vh; max-width: 390px; width: 100%; object-fit: contain;" alt="ใบแจ้งยอด">
+          <img id="slip-preview-img" class="w-auto max-w-full h-auto rounded-lg block select-none" style="max-height: 48vh; max-width: 400px; width: 100%; object-fit: contain;" alt="ใบแจ้งยอด">
           <canvas id="slip-canvas" class="hidden"></canvas>
         </div>
         <p class="text-[10px] text-slate-400 mt-1.5 text-center">
@@ -886,17 +886,24 @@
   <!-- Scripts -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
-  <script src="./src/data/initialData.js?v=20261123_v9"></script>
-  <script src="./src/js/firebase.js?v=20261123_v9"></script>
-  <script src="./src/js/export.js?v=20261123_v9"></script>
-  <script src="./src/js/slip.js?v=20261123_v9"></script>
-  <script src="./src/js/app.js?v=20261123_v9"></script>
+  <script src="./src/data/initialData.js?v=20261203_v10"></script>
+  <script src="./src/js/firebase.js?v=20261203_v10"></script>
+  <script src="./src/js/export.js?v=20261203_v10"></script>
+  <script src="./src/js/slip.js?v=20261203_v10"></script>
+  <script src="./src/js/app.js?v=20261203_v10"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=20261123_v9').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=20261203_v10').then(reg => {
           try { reg.update(); } catch (e) {}
         }).catch(() => {});
+      });
+      let swRefreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!swRefreshing) {
+          swRefreshing = true;
+          window.location.reload();
+        }
       });
     }
   </script>
