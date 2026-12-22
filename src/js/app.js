@@ -49,6 +49,11 @@ const App = {
     slipStudentName: null,
     slipMode: 'active-months',
     slipShowBank: false,
+    summaryGrade: 'all',
+    summaryIncludePaid: false,
+    summaryShowCount: false,
+    summaryShowTotal: true,
+    summaryShowBank: false,
 
     // Tab 3: History & Calendar
     filter: {
@@ -1120,6 +1125,239 @@ const App = {
         this.showToast(`ยกยอดของ ${targetName} (${pending.length} คาบ) เรียบร้อย`, 'info');
       }
     });
+  },
+
+  // ==================== 📋 ALL-STUDENTS SUMMARY SLIP (NAME + AMOUNT) ====================
+  openAllSummaryModal: function() {
+    this.state.summaryGrade = this.state.unpaidGrade || 'all';
+    this.renderAllSummaryModal();
+    const modal = document.getElementById('summary-slip-modal');
+    if (modal) modal.classList.remove('hidden');
+  },
+
+  closeAllSummaryModal: function() {
+    const modal = document.getElementById('summary-slip-modal');
+    if (modal) modal.classList.add('hidden');
+  },
+
+  setSummaryGrade: function(g) {
+    this.state.summaryGrade = g;
+    this.renderAllSummaryModal();
+  },
+
+  setSummaryScope: function(includePaid) {
+    this.state.summaryIncludePaid = includePaid;
+    this.renderAllSummaryModal();
+  },
+
+  getAllSummaryItems: function() {
+    const { studentList } = this.getUnpaidStudentsData();
+    const unpaidMap = {};
+    studentList.forEach(st => {
+      unpaidMap[st.name] = st;
+    });
+
+    const targetGrade = this.state.summaryGrade || 'all';
+    let items = [];
+
+    if (this.state.summaryIncludePaid) {
+      // Include all students in master list (+ any unpaid students not in master)
+      const seen = new Set();
+      this.state.students.forEach(s => {
+        const g = (s.grade || '').trim();
+        if (targetGrade !== 'all' && g !== targetGrade) return;
+        seen.add(s.name);
+        const u = unpaidMap[s.name];
+        items.push({
+          name: s.name,
+          grade: g || (u ? u.grade : '-'),
+          totalAmount: u ? u.totalAmount : 0,
+          unpaidCount: u ? u.transactions.length : 0
+        });
+      });
+      studentList.forEach(u => {
+        if (seen.has(u.name)) return;
+        if (targetGrade !== 'all' && u.grade !== targetGrade) return;
+        items.push({
+          name: u.name,
+          grade: u.grade,
+          totalAmount: u.totalAmount,
+          unpaidCount: u.transactions.length
+        });
+      });
+    } else {
+      items = studentList
+        .filter(st => targetGrade === 'all' || st.grade === targetGrade)
+        .map(st => ({
+          name: st.name,
+          grade: st.grade,
+          totalAmount: st.totalAmount,
+          unpaidCount: st.transactions.length
+        }));
+    }
+
+    // Respect current sort order (default amount-desc, tie-break Thai name)
+    const sort = this.state.unpaidSort || 'amount-desc';
+    items.sort((a, b) => {
+      if (sort === 'name-asc') return a.name.localeCompare(b.name, 'th');
+      if (sort === 'count-desc') return (b.unpaidCount - a.unpaidCount) || (b.totalAmount - a.totalAmount) || a.name.localeCompare(b.name, 'th');
+      if (sort === 'amount-asc') return (a.totalAmount - b.totalAmount) || a.name.localeCompare(b.name, 'th');
+      return (b.totalAmount - a.totalAmount) || a.name.localeCompare(b.name, 'th');
+    });
+
+    return items;
+  },
+
+  renderAllSummaryModal: function() {
+    if (!window.SlipService) return;
+
+    // 1. Render Grade Chips inside Summary Modal
+    const { studentList } = this.getUnpaidStudentsData();
+    const gradeSet = new Set([
+      ...studentList.map(s => s.grade).filter(g => g && g !== '-'),
+      ...this.state.students.map(s => (s.grade || '').trim()).filter(Boolean)
+    ]);
+    const grades = ['all', ...Array.from(gradeSet)];
+    const chipWrap = document.getElementById('summary-grade-chips');
+    if (chipWrap) {
+      chipWrap.innerHTML = grades.map(g => {
+        const active = this.state.summaryGrade === g;
+        return `
+          <button type="button" onclick="App.setSummaryGrade('${g}')"
+            class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+              active
+                ? 'bg-emerald-500 text-zinc-950'
+                : 'surface-elevated text-slate-500 dark:text-zinc-400'
+            }">
+            ${g === 'all' ? 'ทุกคน (ทุกชั้น)' : 'ชั้น ' + g}
+          </button>
+        `;
+      }).join('');
+    }
+
+    // 2. Scope toggle buttons
+    const btnUnpaidOnly = document.getElementById('summary-scope-unpaid');
+    const btnIncludePaid = document.getElementById('summary-scope-all');
+    if (btnUnpaidOnly && btnIncludePaid) {
+      const inc = this.state.summaryIncludePaid;
+      btnUnpaidOnly.className = !inc
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-zinc-950 transition'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-medium surface-elevated text-slate-500 dark:text-zinc-400 transition';
+      btnIncludePaid.className = inc
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500 text-zinc-950 transition'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-medium surface-elevated text-slate-500 dark:text-zinc-400 transition';
+    }
+
+    // 3. Render Canvas
+    const items = this.getAllSummaryItems();
+    const gradeLabel = this.state.summaryGrade === 'all' ? 'ทุกระดับชั้น' : `ระดับชั้น ${this.state.summaryGrade}`;
+
+    window.SlipService.renderAllSummaryCanvas({
+      canvas: document.getElementById('summary-slip-canvas'),
+      previewImg: document.getElementById('summary-slip-preview-img'),
+      items: items,
+      gradeLabel: gradeLabel,
+      includePaid: this.state.summaryIncludePaid,
+      showCount: this.state.summaryShowCount,
+      showTotal: this.state.summaryShowTotal,
+      showBankInfo: this.state.summaryShowBank,
+      paymentSettings: this.state.paymentSettings
+    });
+  },
+
+  downloadAllSummaryImage: function() {
+    const canvas = document.getElementById('summary-slip-canvas');
+    if (!canvas || !window.SlipService) return;
+    const gradeLabel = this.state.summaryGrade === 'all' ? 'ทุกชั้น' : this.state.summaryGrade;
+    const filename = `สรุปยอดค้างชำระ_${gradeLabel}.png`;
+
+    const file = window.SlipService.summaryFile;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({
+        files: [file],
+        title: `สรุปยอดค้างชำระค่าเรียน (${gradeLabel})`,
+        text: `สรุปยอดค้างชำระค่าเรียน (${gradeLabel})`
+      }).then(() => {
+        this.showToast('แชร์/บันทึกรูปสรุปเรียบร้อย 🎉', 'success');
+      }).catch(err => {
+        if (err.name !== 'AbortError') this.fallbackDownloadSummarySlip(canvas, filename);
+      });
+      return;
+    }
+    this.fallbackDownloadSummarySlip(canvas, filename);
+  },
+
+  fallbackDownloadSummarySlip: function(canvas, filename) {
+    const dataUrl = window.SlipService.summaryDataUrl || canvas.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = dataUrl;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => document.body.removeChild(link), 1000);
+    this.showToast('ดาวน์โหลดรูปสรุปเรียบร้อย', 'success');
+  },
+
+  copyAllSummaryImage: function() {
+    const canvas = document.getElementById('summary-slip-canvas');
+    if (!canvas) return;
+    const isTouch = /iPad|iPhone|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isTouch && window.SlipService && window.SlipService.summaryFile && navigator.canShare && navigator.canShare({ files: [window.SlipService.summaryFile] })) {
+      this.downloadAllSummaryImage();
+      return;
+    }
+
+    if (navigator.clipboard && window.ClipboardItem && canvas.toBlob) {
+      canvas.toBlob(blob => {
+        if (!blob) return this.downloadAllSummaryImage();
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+          .then(() => this.showToast('คัดลอกรูปสรุปแล้ว! กดวาง (Ctrl+V) ใน LINE ได้เลย', 'success'))
+          .catch(() => this.downloadAllSummaryImage());
+      }, 'image/png');
+    } else {
+      this.downloadAllSummaryImage();
+    }
+  },
+
+  copyAllSummaryText: function() {
+    const items = this.getAllSummaryItems();
+    const gradeLabel = this.state.summaryGrade === 'all' ? 'ทุกระดับชั้น' : `ระดับชั้น ${this.state.summaryGrade}`;
+    const now = new Date();
+    const dateStr = `${now.getDate()} ${THAI_MONTHS[now.getMonth()]} ${now.getFullYear() + 543}`;
+    const totalSum = items.reduce((s, c) => s + (Number(c.totalAmount) || 0), 0);
+
+    let text = `📢 สรุปยอดค้างชำระค่าเรียน (${gradeLabel})\n`;
+    text += `ข้อมูล ณ วันที่ ${dateStr}\n`;
+    text += `--------------------------------\n`;
+    if (items.length === 0) {
+      text += `🎉 ไม่มียอดค้างชำระ\n`;
+    } else {
+      items.forEach((st, idx) => {
+        const amt = Number(st.totalAmount) || 0;
+        const countPart = (this.state.summaryShowCount && st.unpaidCount > 0) ? ` (${st.unpaidCount} คาบ)` : '';
+        if (amt <= 0) {
+          text += `${idx + 1}. ${st.name} — ✓ ครบแล้ว\n`;
+        } else {
+          text += `${idx + 1}. ${st.name}${countPart} — ${amt.toLocaleString()} บาท\n`;
+        }
+      });
+    }
+    if (this.state.summaryShowTotal) {
+      text += `--------------------------------\n`;
+      text += `💰 ยอดค้างชำระรวม: ${totalSum.toLocaleString()} บาท\n`;
+    }
+    if (this.state.summaryShowBank && (this.state.paymentSettings.accountNumber || this.state.paymentSettings.promptPay)) {
+      const ps = this.state.paymentSettings;
+      text += `\n🏦 ${ps.bankName || 'บัญชีรับโอน'}: ${ps.accountNumber || '-'}\n`;
+      text += `ชื่อบัญชี: ${ps.accountName || '-'}${ps.promptPay ? ` · พร้อมเพย์: ${ps.promptPay}` : ''}\n`;
+    }
+    text += `\nขอบพระคุณผู้ปกครองครับ/ค่ะ 🙏`;
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        this.showToast('คัดลอกข้อความสรุปรายชื่อและยอดทุกคนแล้ว 📋', 'success');
+      });
+    }
   },
 
   // ==================== 📋 TAB 3: UNIFIED HISTORY & CALENDAR ====================

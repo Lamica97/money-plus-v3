@@ -10,6 +10,9 @@ window.SlipService = {
   currentBlob: null,
   currentFile: null,
   currentDataUrl: null,
+  summaryBlob: null,
+  summaryFile: null,
+  summaryDataUrl: null,
   _measureSpan: null,
 
   measureTextExact: function(ctx, text, fontStr) {
@@ -345,6 +348,223 @@ window.SlipService = {
           this.currentBlob = blob;
           try {
             this.currentFile = new File([blob], `ใบแจ้งยอด_${student.name}.png`, { type: 'image/png' });
+          } catch (e) {
+            console.warn('File constructor unsupported', e);
+          }
+        }
+      }, 'image/png');
+    }
+  },
+
+  // Render All-Students Compact Summary Slip (Name + Amount only for everyone)
+  renderAllSummaryCanvas: function(params) {
+    const {
+      canvas,
+      previewImg,
+      items = [],       // [{ name, grade, totalAmount, unpaidCount }]
+      gradeLabel = 'ทุกระดับชั้น',
+      includePaid = false,
+      showCount = false,
+      showTotal = true,
+      showBankInfo = false,
+      paymentSettings = {}
+    } = params;
+
+    if (!canvas) return;
+
+    const totalUnpaidSum = items.reduce((s, c) => s + (Number(c.totalAmount) || 0), 0);
+    const unpaidPeopleCount = items.filter(c => (Number(c.totalAmount) || 0) > 0).length;
+
+    const scale = 2; // Retina 2x
+    const width = 380;
+    const paddingX = 16;
+    const innerWidth = width - (paddingX * 2); // 348
+    const rightEdge = width - paddingX;        // 364
+    const rowHeight = 32;
+    const displayRows = Math.max(items.length, 1);
+    const tableHeight = 28 + (displayRows * rowHeight);
+    const totalBoxHeight = showTotal ? 62 : 0;
+    const bankBoxHeight = (showBankInfo && (paymentSettings.accountNumber || paymentSettings.promptPay)) ? 58 : 0;
+    const height = 96 + 14 + tableHeight + (showTotal ? 10 : 4) + totalBoxHeight + bankBoxHeight + 44 + 12;
+
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+
+    function roundRect(x, y, w, h, radius, fill, stroke, strokeColor = '#e2e8f0', fillColor = '#ffffff') {
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.lineTo(x + w - radius, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+      ctx.lineTo(x + w, y + h - radius);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+      ctx.lineTo(x + radius, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+      ctx.lineTo(x, y + radius);
+      ctx.quadraticCurveTo(x, y, x + radius, y);
+      ctx.closePath();
+      if (fill) {
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    // 1. Base Card Background
+    roundRect(0, 0, width, height, 16, true, true, '#cbd5e1', '#ffffff');
+
+    // 2. Header Banner
+    const headerGrad = ctx.createLinearGradient(0, 0, width, 92);
+    headerGrad.addColorStop(0, '#064e3b');
+    headerGrad.addColorStop(1, '#0f766e');
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(16, 0);
+    ctx.lineTo(width - 16, 0);
+    ctx.quadraticCurveTo(width, 0, width, 16);
+    ctx.lineTo(width, 88);
+    ctx.lineTo(0, 88);
+    ctx.lineTo(0, 16);
+    ctx.quadraticCurveTo(0, 0, 16, 0);
+    ctx.closePath();
+    ctx.fillStyle = headerGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // Logo Badge
+    roundRect(16, 16, 38, 38, 10, true, false, null, '#ffffff');
+    ctx.fillStyle = '#059669';
+    ctx.textBaseline = 'middle';
+    this.drawCenter(ctx, 'M+', '700 17px "Prompt", sans-serif', 35, 36);
+    ctx.textBaseline = 'alphabetic';
+
+    // Header Text
+    ctx.fillStyle = '#a7f3d0';
+    this.drawLeft(ctx, `MONEY PLUS ACADEMY · ${gradeLabel}`, '600 10px "Prompt", sans-serif', 64, 28);
+
+    ctx.fillStyle = '#ffffff';
+    this.drawLeft(ctx, includePaid ? 'สรุปยอดค่าเรียน (รายชื่อทุกคน)' : 'สรุปยอดค้างชำระค่าเรียน', '700 16px "Prompt", sans-serif', 64, 49);
+
+    const now = new Date();
+    const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+    const dateStr = `ข้อมูล ณ วันที่: ${now.getDate()} ${thaiMonths[now.getMonth()]} ${now.getFullYear() + 543}`;
+    ctx.fillStyle = '#d1fae5';
+    this.drawLeft(ctx, dateStr, '400 10px "Prompt", sans-serif', 64, 67);
+
+    let curY = 102;
+
+    // 3. Minimal Table Header (Name + Amount)
+    const colNumX = paddingX + 10;
+    const colNameX = paddingX + 36;
+    const colAmtRightX = rightEdge - 14;
+
+    roundRect(paddingX, curY, innerWidth, 26, 6, true, false, null, '#f1f5f9');
+    ctx.fillStyle = '#475569';
+    this.drawLeft(ctx, '#', '700 10.5px "Prompt", sans-serif', colNumX, curY + 17);
+    this.drawLeft(ctx, 'ชื่อนักเรียน', '700 10.5px "Prompt", sans-serif', colNameX, curY + 17);
+    this.drawRight(ctx, 'ยอดค้างชำระ', '700 10.5px "Prompt", sans-serif', colAmtRightX, curY + 17);
+
+    curY += 28;
+
+    // 4. Rows
+    if (items.length === 0) {
+      ctx.fillStyle = '#64748b';
+      this.drawCenter(ctx, '🎉 ไม่มียอดค้างชำระ', '600 12px "Prompt", sans-serif', width / 2, curY + 20);
+      curY += rowHeight;
+    } else {
+      items.forEach((st, idx) => {
+        const amt = Number(st.totalAmount) || 0;
+        const isPaidAll = amt <= 0;
+        const isEven = idx % 2 === 0;
+
+        if (!isPaidAll && includePaid) {
+          roundRect(paddingX, curY + 1, innerWidth, rowHeight - 2, 5, true, false, null, '#fffbeb');
+        } else if (isEven) {
+          roundRect(paddingX, curY + 1, innerWidth, rowHeight - 2, 5, true, false, null, '#f8fafc');
+        }
+
+        // Row Number
+        ctx.fillStyle = '#94a3b8';
+        this.drawLeft(ctx, String(idx + 1), '500 11px "Prompt", sans-serif', colNumX, curY + 20);
+
+        // Student Name (+ optional session count)
+        let displayName = st.name || '-';
+        if (showCount && st.unpaidCount > 0) {
+          displayName += ` (${st.unpaidCount} คาบ)`;
+        }
+        ctx.fillStyle = isPaidAll ? '#64748b' : '#0f172a';
+        this.drawLeft(ctx, displayName, isPaidAll ? '500 12.5px "Prompt", sans-serif' : '700 13px "Prompt", sans-serif', colNameX, curY + 20);
+
+        // Amount
+        if (isPaidAll) {
+          ctx.fillStyle = '#15803d';
+          this.drawRight(ctx, '✓ ครบแล้ว', '700 11.5px "Prompt", sans-serif', colAmtRightX, curY + 20);
+        } else {
+          ctx.fillStyle = '#b45309';
+          this.drawRight(ctx, `฿${amt.toLocaleString()}`, '700 13.5px "Prompt", sans-serif', colAmtRightX, curY + 20);
+        }
+
+        curY += rowHeight;
+      });
+    }
+
+    curY += showTotal ? 10 : 4;
+
+    // 5. Optional Total Summary Box
+    if (showTotal) {
+      roundRect(paddingX, curY, innerWidth, 54, 12, true, true, '#a7f3d0', '#ecfdf5');
+      ctx.fillStyle = '#064e3b';
+      const labelTxt = includePaid
+        ? `ยอดค้างรวม (${unpaidPeopleCount}/${items.length} คน)`
+        : `ยอดค้างชำระรวม (${items.length} คน)`;
+      this.drawLeft(ctx, labelTxt, '700 12.5px "Prompt", sans-serif', paddingX + 14, curY + 32);
+
+      ctx.fillStyle = '#047857';
+      this.drawRight(ctx, `฿${totalUnpaidSum.toLocaleString()}`, '800 19px "Prompt", sans-serif', rightEdge - 14, curY + 34);
+      curY += 62;
+    }
+
+    // 6. Optional Bank Info Box
+    if (bankBoxHeight > 0) {
+      roundRect(paddingX, curY, innerWidth, 50, 10, true, true, '#e2e8f0', '#f8fafc');
+      ctx.fillStyle = '#334155';
+      this.drawLeft(ctx, `🏦 ${paymentSettings.bankName || 'บัญชีรับโอน'}: ${paymentSettings.accountNumber || '-'}`, '700 10.5px "Prompt", sans-serif', paddingX + 12, curY + 20);
+      ctx.fillStyle = '#64748b';
+      const subBank = `ชื่อบัญชี: ${paymentSettings.accountName || '-'}` + (paymentSettings.promptPay ? ` · พร้อมเพย์: ${paymentSettings.promptPay}` : '');
+      this.drawLeft(ctx, subBank, '400 10px "Prompt", sans-serif', paddingX + 12, curY + 38);
+      curY += 58;
+    }
+
+    // 7. Footer Notice
+    ctx.fillStyle = '#64748b';
+    this.drawCenter(ctx, 'ขอบพระคุณผู้ปกครองครับ/ค่ะ 🙏', '400 10.5px "Prompt", sans-serif', width / 2, curY + 14);
+
+    ctx.fillStyle = '#94a3b8';
+    this.drawCenter(ctx, 'Money Plus v.4 · Smart Attendance & Billing', '400 9px "Prompt", sans-serif', width / 2, curY + 28);
+
+    // Pre-cache DataURL, Blob & File for instant iPad Web Share
+    const dataUrl = canvas.toDataURL('image/png');
+    this.summaryDataUrl = dataUrl;
+    if (previewImg) {
+      previewImg.src = dataUrl;
+    }
+
+    if (canvas.toBlob) {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          this.summaryBlob = blob;
+          try {
+            const safeGrade = gradeLabel.replace(/\s+/g, '_');
+            this.summaryFile = new File([blob], `สรุปยอดค้างชำระ_${safeGrade}.png`, { type: 'image/png' });
           } catch (e) {
             console.warn('File constructor unsupported', e);
           }

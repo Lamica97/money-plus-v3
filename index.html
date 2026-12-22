@@ -194,9 +194,13 @@
             <div id="unpaid-grade-chips" class="flex items-center gap-1.5 flex-wrap"></div>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" onclick="App.openAllSummaryModal()"
+              class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold shadow-sm transition flex items-center gap-1.5 whitespace-nowrap">
+              <span>📋</span> สรุปรวมทุกคน (ชื่อ + ยอด)
+            </button>
             <input type="text" placeholder="🔍 ค้นหาชื่อนักเรียน..." oninput="App.state.unpaidSearch = this.value; App.renderUnpaidTracker()"
-              class="text-xs rounded-xl px-3 py-1.5 border w-44 sm:w-52">
+              class="text-xs rounded-xl px-3 py-1.5 border w-40 sm:w-48">
             <select onchange="App.state.unpaidSort = this.value; App.renderUnpaidTracker()" class="text-xs rounded-xl px-2.5 py-1.5 border font-medium">
               <option value="amount-desc">ยอดค้าง มาก ➔ น้อย</option>
               <option value="count-desc">จำนวนคาบ มาก ➔ น้อย</option>
@@ -570,6 +574,80 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL 1B: 📋 ALL-STUDENTS SUMMARY SLIP (NAME + AMOUNT ONLY) ==================== -->
+  <div id="summary-slip-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div class="surface-card max-w-lg w-full p-4 sm:p-5 space-y-3.5 my-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-zinc-800">
+        <div>
+          <h3 class="font-bold text-base">📋 สรุปรวมทุกคน (ชื่อนักเรียน + ยอด)</h3>
+          <p class="text-[11px] text-slate-400">รูปแบบกระชับ แสดงเฉพาะชื่อกับยอดเงิน เหมาะสำหรับส่งลงกลุ่มหรือดูภาพรวม</p>
+        </div>
+        <button onclick="App.closeAllSummaryModal()" class="w-8 h-8 rounded-full surface-elevated flex items-center justify-center text-slate-400 hover:text-white">✕</button>
+      </div>
+
+      <!-- Summary Options -->
+      <div class="space-y-2">
+        <!-- Grade filter pills -->
+        <div id="summary-grade-chips" class="flex flex-wrap items-center gap-1.5"></div>
+
+        <!-- Scope Toggle + Checkboxes -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="summary-scope-unpaid" onclick="App.setSummaryScope(false)"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-zinc-950 transition">
+              ⏳ เฉพาะคนมียอดค้าง
+            </button>
+            <button type="button" id="summary-scope-all" onclick="App.setSummaryScope(true)"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-medium surface-elevated text-slate-500 dark:text-zinc-400 transition">
+              👥 ทุกคน (รวมจ่ายครบแล้ว)
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-zinc-400 select-none pt-0.5">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked onchange="App.state.summaryShowTotal = this.checked; App.renderAllSummaryModal()" class="rounded text-emerald-500">
+            <span>แสดงยอดรวมท้ายตาราง</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" onchange="App.state.summaryShowCount = this.checked; App.renderAllSummaryModal()" class="rounded text-emerald-500">
+            <span>แสดงจำนวนคาบ</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" onchange="App.state.summaryShowBank = this.checked; App.renderAllSummaryModal()" class="rounded text-emerald-500">
+            <span>🏦 แสดงบัญชีรับโอน</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Responsive Summary Image Preview -->
+      <div class="surface-elevated rounded-2xl p-2 flex flex-col items-center justify-center overflow-hidden">
+        <div class="max-h-[48vh] overflow-y-auto w-full flex justify-center rounded-xl bg-white p-1.5">
+          <img id="summary-slip-preview-img" class="w-auto max-w-full h-auto rounded-lg block select-none" style="max-height: 46vh; max-width: 380px; width: 100%; object-fit: contain;" alt="สรุปยอดค้างชำระทุกคน">
+          <canvas id="summary-slip-canvas" class="hidden"></canvas>
+        </div>
+        <p class="text-[10px] text-slate-400 mt-1.5 text-center">
+          💡 บน iPad / มือถือ: แตะปุ่ม "บันทึกรูป / แชร์" หรือแตะค้างที่รูปภาพเพื่อบันทึก
+        </p>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="space-y-2">
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="App.downloadAllSummaryImage()" class="py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-extrabold shadow-md transition flex items-center justify-center gap-1.5">
+            📥 บันทึกรูป / แชร์
+          </button>
+          <button type="button" onclick="App.copyAllSummaryImage()" class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md transition flex items-center justify-center gap-1.5">
+            📋 คัดลอกรูป (ส่ง LINE)
+          </button>
+        </div>
+        <button type="button" onclick="App.copyAllSummaryText()" class="w-full py-2 px-3 rounded-xl surface-elevated hover:border-emerald-500/40 text-xs font-bold transition">
+          💬 คัดลอกข้อความสรุป (ชื่อ + ยอดทุกคน)
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL 2: ⚙️ SETTINGS & DATA CENTER DRAWER ==================== -->
   <div id="settings-drawer-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end">
     <div class="surface-card w-full max-w-md h-full rounded-none sm:rounded-l-2xl p-5 overflow-y-auto flex flex-col justify-between space-y-6 shadow-2xl">
@@ -886,15 +964,15 @@
   <!-- Scripts -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
-  <script src="./src/data/initialData.js?v=20261203_v10"></script>
-  <script src="./src/js/firebase.js?v=20261203_v10"></script>
-  <script src="./src/js/export.js?v=20261203_v10"></script>
-  <script src="./src/js/slip.js?v=20261203_v10"></script>
-  <script src="./src/js/app.js?v=20261203_v10"></script>
+  <script src="./src/data/initialData.js?v=20261222_v11"></script>
+  <script src="./src/js/firebase.js?v=20261222_v11"></script>
+  <script src="./src/js/export.js?v=20261222_v11"></script>
+  <script src="./src/js/slip.js?v=20261222_v11"></script>
+  <script src="./src/js/app.js?v=20261222_v11"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=20261203_v10').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=20261222_v11').then(reg => {
           try { reg.update(); } catch (e) {}
         }).catch(() => {});
       });
